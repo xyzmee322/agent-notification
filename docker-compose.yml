@@ -1,0 +1,70 @@
+name: tg-alert
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+
+services:
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    networks:
+      - internal
+    restart: unless-stopped
+    logging: *default-logging
+
+  api:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      ENVIRONMENT: production
+      REDIS_URL: redis://redis:6379/0
+      PUBLIC_BASE_URL: https://${ALERT_GATEWAY_HOST:-alerts.example.com}
+    depends_on:
+      - redis
+    networks:
+      - internal
+      - proxy
+    restart: unless-stopped
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=proxy
+      - traefik.http.routers.tg-alert.rule=Host(`${ALERT_GATEWAY_HOST:-alerts.example.com}`)
+      - traefik.http.routers.tg-alert.entrypoints=websecure
+      - traefik.http.routers.tg-alert.tls.certresolver=letsencrypt
+      - traefik.http.routers.tg-alert.middlewares=tg-alert-ratelimit,tg-alert-buffering
+      - traefik.http.services.tg-alert.loadbalancer.server.port=8000
+      - traefik.http.middlewares.tg-alert-ratelimit.ratelimit.average=${TRAEFIK_RATE_AVERAGE:-60}
+      - traefik.http.middlewares.tg-alert-ratelimit.ratelimit.burst=${TRAEFIK_RATE_BURST:-120}
+      - traefik.http.middlewares.tg-alert-buffering.buffering.maxRequestBodyBytes=${MAX_BODY_BYTES:-32768}
+    logging: *default-logging
+
+  worker:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      ENVIRONMENT: production
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      - redis
+    networks:
+      - internal
+    restart: unless-stopped
+    command: ["python", "-m", "tg_alert"]
+    logging: *default-logging
+
+volumes:
+  redis-data:
+
+networks:
+  internal:
+  proxy:
+    external: true

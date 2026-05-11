@@ -1,0 +1,55 @@
+name: tg-alert-dev
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+
+services:
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    logging: *default-logging
+
+  api:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      ENVIRONMENT: local
+      REDIS_URL: redis://redis:6379/0
+      UV_PROJECT_ENVIRONMENT: /tmp/tg-alert-venv
+    volumes:
+      - .:/app
+      - uv-cache:/root/.cache/uv
+    ports:
+      - "8000:8000"
+    depends_on:
+      - redis
+    command: ["uv", "run", "uvicorn", "tg_alert.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    logging: *default-logging
+
+  worker:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      ENVIRONMENT: local
+      REDIS_URL: redis://redis:6379/0
+      UV_PROJECT_ENVIRONMENT: /tmp/tg-alert-venv
+    volumes:
+      - .:/app
+      - uv-cache:/root/.cache/uv
+    depends_on:
+      - redis
+    command: ["uv", "run", "python", "-m", "tg_alert"]
+    logging: *default-logging
+
+volumes:
+  redis-data:
+  uv-cache:
